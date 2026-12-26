@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 開叉跳計數</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:640px;margin:40px auto;padding:0 16px}
+#drop{border:2px dashed #888;border-radius:12px;padding:48px 16px;text-align:center;cursor:pointer}
+#drop.over{border-color:#06c;background:#eef6ff}
+input[type=text]{width:100%;padding:10px;margin:8px 0;box-sizing:border-box}
+button{padding:10px 20px;font-size:1em;cursor:pointer}
+#result{margin-top:24px;font-size:1.1em;line-height:1.7}
+.big{font-size:3em;font-weight:700}
+video{width:100%;margin-top:16px;border-radius:8px}
+</style></head><body>
+<h1>AI 開叉跳計數</h1>
+<p>上傳一位學生的開叉跳影片，或貼上 Google Drive 分享連結，程式自動算出跳了幾下。</p>
+<div id="drop">點這裡選影片，或把影片拖進來</div>
+<input type="file" id="file" accept="video/*" hidden>
+<p>或貼上 Drive 連結（分享權限需設為「知道連結的人可檢視」）：</p>
+<input type="text" id="drive" placeholder="https://drive.google.com/file/d/...">
+<button id="go">開始計數</button>
+<div id="result"></div>
+<script>
+// 部署後改成後端網址，例如 https://jump-rope-api.onrender.com
+const API = window.API_BASE || "http://localhost:8000";
+const drop=document.getElementById('drop'),file=document.getElementById('file'),
+result=document.getElementById('result');
+drop.onclick=()=>file.click();
+drop.ondragover=e=>{e.preventDefault();drop.classList.add('over')};
+drop.ondragleave=()=>drop.classList.remove('over');
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');upload(e.dataTransfer.files[0])};
+file.onchange=()=>upload(file.files[0]);
+document.getElementById('go').onclick=async()=>{
+  const url=document.getElementById('drive').value.trim();
+  if(!url)return;
+  result.innerHTML='送出中…';
+  const res=await fetch(API+'/jobs/drive',{method:'POST',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify({url})});
+  poll((await res.json()).job);
+};
+async function upload(f){
+  if(!f)return;
+  result.innerHTML='上傳中…';
+  const form=new FormData();form.append('file',f);
+  const res=await fetch(API+'/jobs/upload',{method:'POST',body:form});
+  poll((await res.json()).job);
+}
+async function poll(job){
+  const labels={queued:'排隊中…',downloading:'從 Drive 下載影片中…',counting:'AI 計數中，請稍等…（約 1 分鐘）'};
+  while(true){
+    const s=await (await fetch(API+'/jobs/'+job)).json();
+    if(s.state==='done'){
+      let html='<div class="big">'+s.ai_count+' 下</div>';
+      if(s.unconfirmed_cross_times_sec.length)
+        html+='<p>疑似卡繩（未計入）：'+s.unconfirmed_cross_times_sec.join('、')+' 秒</p>';
+      html+='<video controls src="'+API+'/jobs/'+job+'/annotated"></video>';
+      result.innerHTML=html;break;
+    }
+    if(s.state==='error'){result.innerHTML='失敗：'+s.message;break;}
+    result.innerHTML=labels[s.state]||s.state;
+    await new Promise(r=>setTimeout(r,3000));
+  }
+}
+</script></body></html>
